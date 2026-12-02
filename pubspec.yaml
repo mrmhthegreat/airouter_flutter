@@ -1,0 +1,31 @@
+name: airouter_flutter
+description: >-
+  Route prompts to OpenAI, Claude, Gemini, Groq, Ollama or any
+  OpenAI-compatible endpoint with automatic failover, streaming, TTS and
+  usage analytics.
+version: 0.1.0
+homepage: https://github.com/mrmhthegreat/airouter_flutter
+repository: https://github.com/mrmhthegreat/airouter_flutter
+issue_tracker: https://github.com/mrmhthegreat/airouter_flutter/issues
+topics: [ai, llm, openai]
+funding:
+  - https://github.com/mrmhthegreat
+
+environment:
+  sdk: ^3.4.0
+  flutter: '>=3.22.0'
+
+dependencies:
+  connectivity_plus: ^7.0.0
+  cryptography: ^2.7.0
+  dio: ^5.4.0
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^10.0.0
+  path: ^1.9.0
+  sqflite: ^2.3.0
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+  flutter_test:
+    sdk: flutter
