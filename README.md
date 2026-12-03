@@ -1,17 +1,25 @@
+<div align="center">
+
 # airouter_flutter
 
 **One API. Every AI provider. Zero downtime.**
 
 [![CI](https://github.com/mrmhthegreat/airouter_flutter/actions/workflows/ci.yml/badge.svg)](https://github.com/mrmhthegreat/airouter_flutter/actions/workflows/ci.yml)
-[![pub](https://img.shields.io/badge/pub-airouter__flutter-blue)](https://pub.dev/packages/airouter_flutter)
-[![License: MIT](https://img.shields.io/badge/license-MIT-purple)](LICENSE)
-[![Coverage](https://img.shields.io/badge/coverage-83%25-brightgreen)](#testing)
+[![pub](https://img.shields.io/pub/v/airouter_flutter.svg?label=pub&color=blue)](https://pub.dev/packages/airouter_flutter)
+[![pub points](https://img.shields.io/pub/points/airouter_flutter.svg?label=pub%20points&color=blue)](https://pub.dev/packages/airouter_flutter/score)
+[![coverage](https://img.shields.io/badge/coverage-83%25-brightgreen)](#testing)
+[![Dart](https://img.shields.io/badge/Dart-%E2%89%A5%203.4-0175C2.svg)](https://dart.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A5%203.22-02569B.svg)](https://flutter.dev)
+[![License: MIT](https://img.shields.io/badge/license-MIT-purple.svg)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/mrmhthegreat/airouter_flutter?style=social)](https://github.com/mrmhthegreat/airouter_flutter/stargazers)
 
 Route prompts to **OpenAI, Claude, Gemini, Groq, Mistral, OpenRouter, DeepSeek,
 Ollama or any OpenAI-compatible endpoint** — with **automatic failover**,
 streaming, JSON mode, TTS/STT, encrypted key storage and usage analytics.
 The Flutter/Dart sibling of the [airouter](https://github.com/mrmhthegreat/airouter)
 Go package.
+
+</div>
 
 > Your OpenAI key got rate-limited. Groq answered anyway. Your users never
 > noticed. **That is the whole point.**
@@ -210,12 +218,14 @@ the test suite caught a `Stream<Uint8List>` typing bug before release.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
-- [Automatic failover](docs/failover.md)
-- [Providers & custom adapters](docs/providers.md)
-- [Usage analytics & offline queue](docs/usage-and-offline.md)
-- [Security](docs/security.md)
-- [Changelog](CHANGELOG.md)
+| Guide | What it covers |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Install, first request, wiring into an app |
+| [Automatic failover](docs/failover.md) | Classification table, cooldown tiers, half-open recovery, events |
+| [Providers & custom adapters](docs/providers.md) | The 7 built-ins and writing your own `ProviderAdapter` |
+| [Usage analytics & offline queue](docs/usage-and-offline.md) | SQLite usage store and the reconnect-flush queue |
+| [Security](docs/security.md) | AES-256-GCM envelope encryption and the key vault |
+| [Changelog](CHANGELOG.md) | Release history |
 
 ## Roadmap
 

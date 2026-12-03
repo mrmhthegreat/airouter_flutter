@@ -1,5 +1,5 @@
 import 'package:airouter_flutter/airouter_flutter.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Usage report: tokens, requests, failure rate and latency per provider.
 class UsageSheet extends StatelessWidget {

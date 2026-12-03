@@ -32,6 +32,11 @@ jobs:
         with:
           channel: stable
           cache: true
+      # Resolve packages first so `dart format` picks up each file's language
+      # version (root + example target sdk ^3.4.0 → old style). An unresolved
+      # package falls back to the current SDK's tall style and falsely flags
+      # every file. `flutter pub get` also resolves the example/ sub-package.
+      - run: flutter pub get
       - run: dart format --set-exit-if-changed --output=none .
 
   test:
