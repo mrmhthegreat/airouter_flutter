@@ -1,0 +1,6 @@
+*.py linguist-vendored
+*.j2 linguist-vendored
+*.jinja linguist-vendored
+*.jinja2 linguist-vendored
+*.css linguist-vendored
+*.js linguist-vendored
