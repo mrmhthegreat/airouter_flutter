@@ -53,15 +53,10 @@ jobs:
       - name: Run tests with coverage
         run: flutter test --coverage
       - name: Enforce 80% line coverage of lib/
-        run: |
-          dart pub global activate coverage 1.2.0
-          dart pub global run coverage:format_coverage --lcov --in=coverage --report-on=lib --check-ignore --out=coverage/lcov.formatted.info
-          LINES=$(dart pub global run coverage:format_coverage --lcov --in=coverage/lcov.formatted.info --report-on=lib --check-ignore | tail -1 | grep -oE '[0-9]+\.[0-9]+%' | grep -oE '^[0-9]+')
-          echo "lib/ line coverage: ${LINES}%"
-          if [ "$LINES" -lt 80 ]; then
-            echo "::error::coverage fell below 80%"
-            exit 1
-          fi
+        # `flutter test --coverage` writes LCOV directly to coverage/lcov.info.
+        # The `coverage` package's `format_coverage` expects the VM's JSON
+        # coverage format and cannot read LCOV, so we parse lcov.info directly.
+        run: dart run tool/check_coverage.dart --lcov=coverage/lcov.info --report-on=lib --threshold=80
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-report
