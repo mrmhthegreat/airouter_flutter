@@ -44,3 +44,6 @@ app.*.map.json
 
 # Library packages should not commit the lockfile at the package root.
 /pubspec.lock
+
+# Resolved again by every Flutter version
+example/pubspec.lock

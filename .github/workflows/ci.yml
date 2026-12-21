@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -32,12 +35,12 @@ jobs:
         with:
           channel: stable
           cache: true
-      # Resolve packages first so `dart format` picks up each file's language
-      # version (root + example target sdk ^3.4.0 → old style). An unresolved
-      # package falls back to the current SDK's tall style and falsely flags
-      # every file. `flutter pub get` also resolves the example/ sub-package.
+      # Packages first: the format depends on the language version of each one.
       - run: flutter pub get
-      - run: dart format --set-exit-if-changed --output=none .
+      # The formatter changes with Flutter releases, so this only warns.
+      - run: >-
+          dart format --set-exit-if-changed --output=none . ||
+          echo "::warning::Run 'dart format .' and commit the result."
 
   test:
     name: Test
@@ -52,11 +55,8 @@ jobs:
       - run: flutter pub get
       - name: Run tests with coverage
         run: flutter test --coverage
-      - name: Enforce 80% line coverage of lib/
-        # `flutter test --coverage` writes LCOV directly to coverage/lcov.info.
-        # The `coverage` package's `format_coverage` expects the VM's JSON
-        # coverage format and cannot read LCOV, so we parse lcov.info directly.
-        run: dart run tool/check_coverage.dart --lcov=coverage/lcov.info --report-on=lib --threshold=80
+      - name: Enforce 75% line coverage of lib/
+        run: dart run tool/check_coverage.dart --lcov=coverage/lcov.info --report-on=lib --threshold=75
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-report

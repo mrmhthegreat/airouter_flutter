@@ -1,0 +1,21 @@
+name: Package score
+
+# Started by hand: the score that pub.dev will show for this package.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pana:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart pub global activate pana
+      - run: dart pub global run pana . --no-warning

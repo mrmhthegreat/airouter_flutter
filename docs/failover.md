@@ -1,7 +1,6 @@
 # Automatic failover
 
-Failover is the reason `airouter_flutter` exists: one provider having a bad
-day should never take your app down.
+One provider having a bad day should never take your app down.
 
 ## The mental model
 
@@ -12,6 +11,7 @@ day should never take your app down.
    ┌───────────────────────┐
    │ order providers       │  priority asc, then declaration order
    │ skip cooling ones     │  circuit breaker (half-open after cooldown)
+   │ skip those w/o a key  │  the prompt is never sent there
    │ match the model       │  spec.models (empty = any model)
    └───────────┬───────────┘
                ▼
@@ -33,12 +33,12 @@ day should never take your app down.
 | Situation | Class | What happens |
 | --- | --- | --- |
 | `429 Too Many Requests` | `RateLimitedException` | count failure, failover |
-| `5xx`, overloaded, incomplete stream | `ProviderServerException` | count failure, failover |
+| `5xx`, overloaded, incomplete stream, empty answer | `ProviderServerException` | count failure, failover |
 | DNS, connection refused, TLS | `AirouterNetworkException` | count failure, failover |
 | Timeout (connect/receive) | `AirouterTimeoutException` | count failure, failover |
 | `401 / 403` bad key | `ProviderAuthException` | count failure, failover |
 | Other `4xx` (bad model, prompt...) | `BadRequestException` | count failure, failover* |
-| Device offline | `OfflineException` | rethrow immediately |
+| Device offline | `OfflineException` | rethrow immediately, unless a provider runs on the device |
 | No JSON / no capability | `JsonParsingException` etc. | rethrow immediately |
 
 \* A `400 model not found` on one provider usually means the model exists on
@@ -61,9 +61,13 @@ Consecutive failures are counted per provider:
 - **Next escalation**: tier 2 — **2 minutes**, which repeats forever until a
   request succeeds and fully resets the provider.
 
+A `429` with a `Retry-After` header is simpler: the provider is left alone for
+exactly that long, from the first failure on. Saving a new key with
+`saveApiKey` ends any pause.
+
 ```dart
 final airouter = await createAirouter(
-  config: const AirouterConfig(
+  config: AirouterConfig(
     providers: [...],
     failoverPolicy: FailoverPolicy(
       failureThreshold: 2,                       // strike out sooner
@@ -113,7 +117,7 @@ for (final status in airouter.providerStatus()) {
 ## Pinning and disabling
 
 - Pin a request to the primary provider: `GenerationOptions(failoverEnabled: false)`.
-- Pin a model: `airouter.generate(prompt: ..., model: 'llama-3.3-70b-versatile')`
+- Pin a model: `airouter.generate(prompt: ..., model: 'openai/gpt-oss-120b')`
   — the router only considers providers that offer that model.
 
 ## Streaming specifics

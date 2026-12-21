@@ -3,8 +3,8 @@
 A chat application that demonstrates every headline feature of
 `airouter_flutter`:
 
-- **Streaming chat** — `airouter.generateStream(...)` renders tokens as they
-  arrive.
+- **Streaming chat** — `airouter.chatStream(...)` renders tokens as they
+  arrive and sends the conversation so far.
 - **Automatic failover** — a banner appears whenever `FailoverEvent` /
   `ProviderFailedEvent` / `ProviderRecoveredEvent` fire; the answer arrives
   from whichever provider survived.
