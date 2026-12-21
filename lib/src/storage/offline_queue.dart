@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/events.dart';
 import '../models/options.dart';
 import '../models/results.dart';
+import '../utils/errors.dart';
 import '../utils/event_bus.dart';
 import '../utils/logger.dart';
 
@@ -153,8 +154,13 @@ class OfflineQueue {
   /// Maximum age of a job before it is dropped.
   final Duration jobTtl;
 
+  /// Only run jobs of this tenant (`null` = all).
+  final String? tenantId;
+
   /// Injected clock.
   final DateTime Function() clock;
+
+  Future<void>? _running;
 
   /// Creates an offline queue.
   OfflineQueue({
@@ -164,6 +170,7 @@ class OfflineQueue {
     AirouterLogger? logger,
     this.maxAttemptsPerJob = 3,
     this.jobTtl = const Duration(hours: 24),
+    this.tenantId,
     DateTime Function()? clock,
   })  : logger = logger ?? const AirouterLogger(),
         clock = clock ?? DateTime.now;
@@ -185,12 +192,25 @@ class OfflineQueue {
         ),
       );
 
+  /// Jobs of this queue that wait to run, oldest first.
+  Future<List<QueuedRequest>> pending() async {
+    final jobs = await store.pending();
+    return <QueuedRequest>[
+      for (final job in jobs)
+        if (tenantId == null || job.tenantId == tenantId) job,
+    ];
+  }
+
   /// Executes up to [batchSize] pending jobs, oldest first.
   ///
   /// Retried jobs stay queued for the next flush (connectivity event or
-  /// manual call) — a failing job never spins the loop.
-  Future<void> flush({int batchSize = 50}) async {
-    final jobs = await store.pending(limit: batchSize);
+  /// manual call) — a failing job never spins the loop. A call while a flush
+  /// is running joins it, so a job never runs twice.
+  Future<void> flush({int batchSize = 50}) =>
+      _running ??= _drain(batchSize).whenComplete(() => _running = null);
+
+  Future<void> _drain(int batchSize) async {
+    final jobs = (await pending()).take(batchSize);
     for (final job in jobs) {
       final id = job.id;
       if (id == null) continue;
@@ -206,10 +226,21 @@ class OfflineQueue {
       }
 
       try {
-        await executor(job);
+        final result = await executor(job);
         await store.markCompleted(id);
-        bus.add(QueueJobEvent(jobId: id, outcome: QueueJobOutcome.completed));
+        bus.add(
+          QueueJobEvent(
+            jobId: id,
+            outcome: QueueJobOutcome.completed,
+            result: result,
+          ),
+        );
         logger.info('queue job #$id completed');
+      } on OfflineException {
+        logger.info('offline again: the queue continues later');
+        return; // not the fault of the job, so not a failed attempt
+      } on NoProviderAvailableException catch (error) {
+        logger.info('queue job #$id waits: ${error.message}');
       } on Object catch (error) {
         final attempts = job.attempts + 1;
         final drop = attempts >= maxAttemptsPerJob;

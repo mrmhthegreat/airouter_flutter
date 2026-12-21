@@ -40,16 +40,19 @@ Uint8List buildMultipartBody(
 
   void addString(String s) => out.addAll(utf8.encode(s));
 
+  // A quote or a line break in a name would end the header early.
+  String clean(String s) => s.replaceAll(RegExp(r'[\r\n"]'), '_');
+
   for (final entry in fields.entries) {
     addString('--$boundary\r\n'
-        'Content-Disposition: form-data; name="${entry.key}"\r\n'
+        'Content-Disposition: form-data; name="${clean(entry.key)}"\r\n'
         '\r\n'
         '${entry.value}\r\n');
   }
   for (final file in files) {
     addString('--$boundary\r\n'
-        'Content-Disposition: form-data; name="${file.name}"; '
-        'filename="${file.filename}"\r\n'
+        'Content-Disposition: form-data; name="${clean(file.name)}"; '
+        'filename="${clean(file.filename)}"\r\n'
         'Content-Type: ${file.contentType}\r\n'
         '\r\n');
     out.addAll(file.bytes);

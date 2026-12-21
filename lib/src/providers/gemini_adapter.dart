@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../models/messages.dart';
 import '../models/provider_spec.dart';
 import '../models/results.dart';
 import '../storage/key_vault.dart';
 import '../utils/errors.dart';
+import '../utils/wav.dart';
 import 'provider_adapter.dart';
 import 'sse.dart';
 import 'transport.dart';
@@ -13,7 +15,8 @@ import 'transport.dart';
 ///
 /// Maps [AiMessage] roles to Gemini's `user`/`model` contents, system
 /// messages to `systemInstruction`, and JSON mode to `responseMimeType`.
-class GeminiAdapter implements ProviderAdapter {
+/// Speech comes from Gemini's own text-to-speech models, always as WAV.
+class GeminiAdapter implements ProviderAdapter, SpeechCapable {
   /// The provider entry this adapter serves.
   @override
   final ProviderSpec spec;
@@ -105,7 +108,85 @@ class GeminiAdapter implements ProviderAdapter {
     if (!sawEvent) {
       throw ProviderServerException('empty response stream', providerId: id);
     }
+    if (finishReason == null) {
+      throw ProviderServerException(
+        'incomplete stream (the connection ended early)',
+        providerId: id,
+      );
+    }
     yield ProviderDonePiece(usage: usage, finishReason: finishReason);
+  }
+
+  @override
+  Future<SpeechResult> speak(SpeechRequest request) async {
+    final apiKey = await resolveApiKey(spec, keyVault);
+    final model = request.model ?? _speechModel;
+    final voice =
+        kOpenAiVoices.contains(request.voice) ? 'Kore' : request.voice;
+    final instructions = request.instructions;
+    final response = await transport.post(
+      _url(model, streaming: false),
+      headers: _headers(apiKey),
+      jsonBody: <String, dynamic>{
+        'contents': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'role': 'user',
+            'parts': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'text': instructions == null
+                    ? request.text
+                    : '$instructions: ${request.text}',
+              },
+            ],
+          },
+        ],
+        'generationConfig': <String, dynamic>{
+          'responseModalities': <String>['AUDIO'],
+          'speechConfig': <String, dynamic>{
+            'voiceConfig': <String, dynamic>{
+              'prebuiltVoiceConfig': <String, dynamic>{'voiceName': voice},
+            },
+          },
+        },
+      },
+      receiveTimeout: const Duration(minutes: 2),
+    );
+    if (!response.isOk) throwTransportError(response, providerId: id);
+
+    final json = response.json;
+    if (json is Map<String, dynamic>) _throwIfError(json);
+    final audio = _inlineAudio(json);
+    if (audio == null) {
+      throw ProviderServerException('the answer has no audio', providerId: id);
+    }
+    return SpeechResult(
+      audio: wavFromPcm(audio.bytes, sampleRate: audio.sampleRate),
+      contentType: 'audio/wav',
+      model: model,
+      voice: voice,
+      format: SpeechFormat.wav,
+    );
+  }
+
+  static const String _speechModel = 'gemini-3.8-flash-tts';
+
+  static ({Uint8List bytes, int sampleRate})? _inlineAudio(dynamic json) {
+    for (final part in _parts(json)) {
+      final inline = part['inlineData'];
+      if (inline is! Map<String, dynamic>) continue;
+      final data = inline['data'];
+      if (data is! String || data.isEmpty) continue;
+      final rate = RegExp(r'rate=(\d+)').firstMatch('${inline['mimeType']}');
+      try {
+        return (
+          bytes: base64Decode(data),
+          sampleRate: rate == null ? 24000 : int.parse(rate.group(1)!),
+        );
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
   }
 
   Uri _url(String model, {required bool streaming}) {
@@ -154,46 +235,50 @@ class GeminiAdapter implements ProviderAdapter {
     };
   }
 
-  static void _throwIfError(Map<String, dynamic> json) {
+  void _throwIfError(Map<String, dynamic> json) {
     final error = json['error'];
     if (error is Map<String, dynamic>) {
       final status = error['status'];
       final message = (error['message'] as String?) ?? 'provider error';
       if (status == 'UNAUTHENTICATED' || status == 'PERMISSION_DENIED') {
-        throw ProviderAuthException(message, providerId: null);
+        throw ProviderAuthException(message, providerId: id);
       }
       if (status == 'RESOURCE_EXHAUSTED') {
-        throw RateLimitedException(message);
+        throw RateLimitedException(message, providerId: id);
       }
-      throw ProviderServerException(message);
+      throw ProviderServerException(message, providerId: id);
     }
+  }
+
+  /// The parts of the first candidate.
+  static List<Map<String, dynamic>> _parts(dynamic json) {
+    if (json is! Map<String, dynamic>) return const [];
+    final candidates = json['candidates'];
+    if (candidates is! List || candidates.isEmpty) return const [];
+    final candidate = candidates.first;
+    if (candidate is! Map<String, dynamic>) return const [];
+    final content = candidate['content'];
+    if (content is! Map<String, dynamic>) return const [];
+    final parts = content['parts'];
+    if (parts is! List) return const [];
+    return parts.whereType<Map<String, dynamic>>().toList();
   }
 
   static String _candidateText(Map<String, dynamic> json) {
-    final candidates = json['candidates'];
-    if (candidates is List && candidates.isNotEmpty) {
-      final candidate = candidates.first;
-      if (candidate is Map<String, dynamic>) {
-        final content = candidate['content'];
-        if (content is Map<String, dynamic>) {
-          final parts = content['parts'];
-          if (parts is List) {
-            final buffer = StringBuffer();
-            for (final part in parts) {
-              if (part is Map<String, dynamic>) {
-                final text = part['text'];
-                if (text is String) buffer.write(text);
-              }
-            }
-            return buffer.toString();
-          }
-        }
-      }
+    final buffer = StringBuffer();
+    for (final part in _parts(json)) {
+      if (part['thought'] == true) continue; // reasoning, not the answer
+      final text = part['text'];
+      if (text is String) buffer.write(text);
     }
-    return '';
+    return buffer.toString();
   }
 
   static String? _candidateFinishReason(Map<String, dynamic> json) {
+    final feedback = json['promptFeedback'];
+    if (feedback is Map<String, dynamic> && feedback['blockReason'] != null) {
+      return 'content_filter'; // the prompt itself was refused
+    }
     final candidates = json['candidates'];
     if (candidates is List && candidates.isNotEmpty) {
       final candidate = candidates.first;

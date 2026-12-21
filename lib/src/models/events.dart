@@ -149,11 +149,15 @@ final class QueueJobEvent extends AirouterEvent {
   /// Error description for failed jobs, if any.
   final String? error;
 
+  /// The answer of a completed job.
+  final Generation? result;
+
   /// Creates the event.
   QueueJobEvent({
     required this.jobId,
     required this.outcome,
     this.error,
+    this.result,
     DateTime? at,
   }) : super(at);
 

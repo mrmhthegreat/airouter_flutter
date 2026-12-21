@@ -98,7 +98,7 @@ class FailoverEngine {
         recordSuccess(adapter.id);
         return result;
       } on AirouterException catch (error) {
-        if (_classifyWithPolicy(error) == FailureKind.fatalRequest) rethrow;
+        if (isRequestFatal(error)) rethrow;
         recordFailure(adapter.id, error);
         failures.add(error);
         if (i + 1 < attempts) {
@@ -135,7 +135,10 @@ class FailoverEngine {
 
   /// Records a provider failure (used by the streaming path).
   void recordFailure(String providerId, AirouterException error) {
-    health.recordFailure(providerId);
+    health.recordFailure(
+      providerId,
+      retryAfter: error is RateLimitedException ? error.retryAfter : null,
+    );
     bus.add(
       ProviderFailedEvent(
         providerId: providerId,
@@ -148,6 +151,10 @@ class FailoverEngine {
       '(${error.runtimeType}: ${error.message})',
     );
   }
+
+  /// Whether [error] ends the request instead of moving to the next provider.
+  bool isRequestFatal(AirouterException error) =>
+      _classifyWithPolicy(error) == FailureKind.fatalRequest;
 
   FailureKind _classifyWithPolicy(AirouterException error) {
     if (!policy.failoverOnRateLimit && error is RateLimitedException) {

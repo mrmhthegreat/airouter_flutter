@@ -1,5 +1,5 @@
 /// Per-request generation settings, applied on top of the defaults declared
-/// in [AiProviderSpec] and [AirouterConfig].
+/// in [ProviderSpec] and [AirouterConfig].
 ///
 /// Example:
 /// ```dart

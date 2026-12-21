@@ -15,9 +15,10 @@ import '../storage/key_vault.dart';
 /// 2. every key is additionally sealed with AES-256-GCM under a random
 ///    32-byte device master key that itself lives in the secure storage.
 ///
-/// The second layer matters on platforms where the first one degrades
-/// (Linux keyring, Windows without DPAPI configuration) and guarantees
-/// ciphertext at rest even if the storage backend leaks plaintext.
+/// The master key lives in the same storage, so the second layer helps when
+/// a single entry leaks, not against someone who can read all of it. A key
+/// that cannot be decrypted (for example after a backup was restored on
+/// another device) counts as missing.
 class FlutterSecureKeyVault implements KeyVault {
   final FlutterSecureStorage _storage;
 
@@ -36,7 +37,21 @@ class FlutterSecureKeyVault implements KeyVault {
 
   String _slot(String providerId) => 'airouter:key:$tenantId:$providerId';
 
+  Future<List<int>>? _master;
+
+  // Read or created once: two keys saved at the same moment on first use must
+  // not each create a master key, or the first one could not be read again.
   Future<List<int>> _masterKey() async {
+    final pending = _master ??= _loadMasterKey();
+    try {
+      return await pending;
+    } on Object {
+      _master = null;
+      rethrow;
+    }
+  }
+
+  Future<List<int>> _loadMasterKey() async {
     final encoded = await _storage.read(key: _masterSlot);
     if (encoded != null) {
       try {
@@ -95,7 +110,13 @@ class FlutterSecureKeyVault implements KeyVault {
   Future<String?> readApiKey({required String providerId}) async {
     final stored = await _storage.read(key: _slot(providerId));
     if (stored == null) return null;
-    return _decrypt(stored);
+    try {
+      return await _decrypt(stored);
+    } on Object {
+      // Not readable with this device's master key, for example after a
+      // backup was restored on another phone. The user has to enter it again.
+      return null;
+    }
   }
 
   @override
