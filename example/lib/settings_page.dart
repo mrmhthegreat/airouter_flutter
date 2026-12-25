@@ -36,14 +36,24 @@ class _SettingsPageState extends State<SettingsPage> {
           const Padding(
             padding: EdgeInsets.only(bottom: 12),
             child: Text(
-              'API keys are stored with flutter_secure_storage and sealed '
-              'with AES-256-GCM — they never leave the device.',
+              'API keys are encrypted on this device and only sent to their '
+              'own provider.',
             ),
           ),
           for (final status in statuses) _card(status),
         ],
       ),
     );
+  }
+
+  Future<void> _saveKey(String id, TextEditingController controller) async {
+    await widget.airouter.saveApiKey(providerId: id, apiKey: controller.text);
+    controller.clear();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$id key stored')),
+    );
+    setState(() {});
   }
 
   Widget _card(ProviderStatus status) {
@@ -103,26 +113,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      IconButton.filled(
-                        tooltip: 'Save key',
-                        onPressed: controller.text.trim().isEmpty
-                            ? null
-                            : () async {
-                                await widget.airouter.saveApiKey(
-                                  providerId: status.id,
-                                  apiKey: controller.text.trim(),
-                                );
-                                controller.clear();
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('${status.id} key stored'),
-                                    ),
-                                  );
-                                  setState(() {});
-                                }
-                              },
-                        icon: const Icon(Icons.save),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: controller,
+                        builder: (context, value, _) => IconButton.filled(
+                          tooltip: 'Save key',
+                          onPressed: value.text.trim().isEmpty
+                              ? null
+                              : () => _saveKey(status.id, controller),
+                          icon: const Icon(Icons.save),
+                        ),
                       ),
                       if (hasKey)
                         IconButton(

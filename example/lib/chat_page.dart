@@ -95,7 +95,8 @@ class _ChatPageState extends State<ChatPage> {
       // Failover that happens before the first token is invisible here:
       // the stream simply starts answering from a healthy provider.
       await for (final event
-          in widget.airouter.generateStream(prompt: prompt)) {
+          in widget.airouter.chatStream(messages: _conversation())) {
+        if (!mounted) return;
         if (event is AiDeltaEvent) {
           setState(() => _entries.last.text += event.text);
           _scrollDown();
@@ -112,6 +113,7 @@ class _ChatPageState extends State<ChatPage> {
         }
       }
     } on AirouterException catch (error) {
+      if (!mounted) return;
       setState(() {
         _entries.last
           ..text = 'Request failed: ${error.message}'
@@ -122,11 +124,22 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// What was said so far, without failed answers and the empty bubble that
+  /// waits for the next one.
+  List<AiMessage> _conversation() => <AiMessage>[
+        for (final entry in _entries)
+          if (!entry.isError && entry.text.isNotEmpty)
+            entry.role == _Role.user
+                ? AiMessage.user(entry.text)
+                : AiMessage.assistant(entry.text),
+      ];
+
   Future<void> _speak(_ChatEntry entry) async {
     try {
       final speech = await widget.airouter.speak(text: entry.text);
       final file = File(
-        '${Directory.systemTemp.path}/airouter_${DateTime.now().millisecondsSinceEpoch}.mp3',
+        '${Directory.systemTemp.path}/airouter_'
+        '${DateTime.now().millisecondsSinceEpoch}.${speech.format.name}',
       );
       await file.writeAsBytes(speech.audio);
       await _player?.dispose();

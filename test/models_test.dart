@@ -83,13 +83,38 @@ void main() {
         'https://generativelanguage.googleapis.com/v1beta',
       );
       expect(ProviderSpec.ollama().baseUrl, 'http://127.0.0.1:11434');
-      expect(ProviderSpec.openai().defaultModel, 'gpt-4o-mini');
-      expect(ProviderSpec.anthropic().defaultModel, 'claude-sonnet-4-20250514');
+      expect(ProviderSpec.openai().defaultModel, 'gpt-6-luna');
+      expect(ProviderSpec.anthropic().defaultModel, 'claude-sonnet-5-6');
     });
 
-    test('only Ollama works without an API key', () {
+    test('only cloud providers always need an API key', () {
       expect(ProviderSpec.openai().requiresApiKey, isTrue);
       expect(ProviderSpec.ollama().requiresApiKey, isFalse);
+      expect(
+        ProviderSpec.openaiCompatible(id: 'x', baseUrl: 'http://x')
+            .requiresApiKey,
+        isFalse,
+      );
+    });
+
+    test('isLocal is true for servers on this device', () {
+      ProviderSpec at(String url) =>
+          ProviderSpec.openaiCompatible(id: 'x', baseUrl: url);
+      expect(ProviderSpec.ollama().isLocal, isTrue);
+      expect(at('http://localhost:8080/v1').isLocal, isTrue);
+      expect(at('http://10.0.2.2:11434').isLocal, isTrue);
+      expect(at('https://localhost.example.com').isLocal, isFalse);
+      expect(ProviderSpec.openai().isLocal, isFalse);
+    });
+
+    test('airouterServer points at the OpenAI API of the server', () {
+      final spec = ProviderSpec.airouterServer(
+        serverUrl: 'https://ai.example.com//',
+        apiKey: 'air_x',
+      );
+      expect(spec.baseUrl, 'https://ai.example.com/v1');
+      expect(spec.defaultModel, 'auto');
+      expect(spec.requiresApiKey, isFalse);
     });
 
     test('supportsModel is case-insensitive and honors empty lists', () {

@@ -9,6 +9,7 @@ import 'helpers.dart';
 
 ProviderSpec _openAiSpec({int priority = 0}) => ProviderSpec.openai(
       id: 'openai',
+      apiKey: 'sk-test',
       priority: priority,
       models: const <String>['gpt-4o-mini'],
     );
@@ -752,6 +753,7 @@ void main() {
 }
 
 ProviderSpec _groqSpec() => ProviderSpec.groq(
+      apiKey: 'gsk-test',
       priority: 1,
       models: const <String>['llama-3.3-70b-versatile'],
     );

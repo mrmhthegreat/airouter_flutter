@@ -6,12 +6,12 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `openai` | `ProviderSpec.openai()` | Bearer key | SSE | `response_format: json_object` | ✔ `/audio/speech` | ✔ `/audio/transcriptions` |
 | `openaiCompatible` | `ProviderSpec.openaiCompatible(...)` | optional | SSE | `response_format` | ✔ if the endpoint has audio | ✔ |
-| `groq` | `ProviderSpec.groq()` | Bearer key | SSE | ✔ | – | – |
+| `groq` | `ProviderSpec.groq()` | Bearer key | SSE | ✔ | ✔ WAV | ✔ |
 | `mistral` | `ProviderSpec.mistral()` | Bearer key | SSE | ✔ | – | – |
 | `openrouter` | `ProviderSpec.openrouter()` | Bearer key | SSE | forwarded | – | – |
 | `deepseek` | `ProviderSpec.deepseek()` | Bearer key | SSE | ✔ | – | – |
 | `anthropic` | `ProviderSpec.anthropic()` | `x-api-key` | SSE | prompt-instructed | – | – |
-| `gemini` | `ProviderSpec.gemini()` | `x-goog-api-key` | SSE (`alt=sse`) | `responseMimeType` | – | – |
+| `gemini` | `ProviderSpec.gemini()` | `x-goog-api-key` | SSE (`alt=sse`) | `responseMimeType` | ✔ WAV | – |
 | `ollama` | `ProviderSpec.ollama()` | none | NDJSON | `format: json` | – | – |
 
 Groq, Mistral, OpenRouter and DeepSeek are presets of the OpenAI-compatible
@@ -26,11 +26,11 @@ Each spec's `models` list doubles as a routing table:
 ```dart
 ProviderSpec.groq(
   priority: 1,
-  models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
 )
 ```
 
-- `model: 'llama-3.3-70b-versatile'` → routed to Groq only.
+- `model: 'openai/gpt-oss-120b'` → routed to Groq only.
 - No `model` → each provider uses its first listed model (`defaultModel`).
 - An empty `models` list means "serve any model" (useful for gateways).
 
@@ -63,9 +63,11 @@ ollama serve   # http://127.0.0.1:11434
 ProviderSpec.ollama(models: ['llama3.2', 'qwen2.5:7b']),
 ```
 
-Ollama is the recommended "free last resort": zero cost, zero keys, and a
-great way to keep the app usable in the plane mode scenarios your offline
-queue doesn't cover.
+Ollama costs nothing and needs no key. When it runs on the device itself
+(`localhost`, `127.0.0.1`, or `10.0.2.2` from the Android emulator) it also
+answers while the device is offline. A phone reaches an Ollama on your computer
+by the address of that computer: `ProviderSpec.ollama(baseUrl:
+'http://192.168.1.20:11434')`.
 
 ## Writing your own adapter
 
@@ -133,6 +135,22 @@ await airouter.generate(
 );
 ```
 
+## Speech and transcription models
+
+| Provider | Speech | Transcription |
+| --- | --- | --- |
+| OpenAI | `tts-1` | `gpt-transcribe` |
+| Gemini | `gemini-3.8-flash-tts` | – |
+| Groq | `canopylabs/orpheus-v1-english` | `whisper-large-v3-turbo` |
+| OpenAI-compatible | `tts-1` | `whisper-1` |
+
+OpenAI announced that its `/audio/speech` models end on 6 January 2027. Add
+Gemini or Groq to the chain if your app speaks. Voices differ too: an OpenAI
+voice name (`alloy`, `nova` ...) becomes the default voice of the provider that
+answers (`Kore` on Gemini, `tara` on Groq). Name another model per request
+(`speak(model: ...)`), or for an endpoint of your own with
+`extra: {'speechModel': '...', 'transcriptionModel': '...'}`.
+
 Protocol notes worth knowing:
 
 - Official OpenAI requests use `max_completion_tokens`; compatible providers
@@ -143,3 +161,5 @@ Protocol notes worth knowing:
 - Gemini maps `system` messages to `systemInstruction` and assistant messages
   to the `model` role.
 - `seed` is only sent to official OpenAI (compatibles reject it).
+- OpenAI's reasoning models (`o3`, `gpt-5`, `gpt-6` ...) refuse `temperature` and
+  `top_p`; they are left out unless `reasoning_effort` is `none`.

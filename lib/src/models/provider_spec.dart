@@ -1,3 +1,5 @@
+import '../utils/url.dart';
+
 /// Kinds of providers `airouter_flutter` knows how to talk to.
 ///
 /// Groq, Mistral, OpenRouter, DeepSeek and any vLLM / llama.cpp / gateway
@@ -71,7 +73,11 @@ class ProviderSpec {
   /// Extra headers merged into every request (after auth headers).
   final Map<String, String> headers;
 
-  /// Provider-specific extras kept for adapters (rarely needed).
+  /// Settings for the adapter (rarely needed).
+  ///
+  /// OpenAI-compatible entries read `speechModel` and `transcriptionModel`
+  /// (the audio models of this endpoint) and `defaultVoice` (used instead of
+  /// an OpenAI voice name).
   final Map<String, dynamic> extra;
 
   /// Creates a raw spec.
@@ -90,7 +96,7 @@ class ProviderSpec {
   factory ProviderSpec.openai({
     String id = 'openai',
     String? apiKey,
-    List<String> models = const ['gpt-4o-mini'],
+    List<String> models = const ['gpt-6-luna'],
     int priority = 0,
     Map<String, String> headers = const {},
   }) =>
@@ -129,7 +135,7 @@ class ProviderSpec {
   factory ProviderSpec.groq({
     String id = 'groq',
     String? apiKey,
-    List<String> models = const ['llama-3.3-70b-versatile'],
+    List<String> models = const ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
     int priority = 1,
     Map<String, String> headers = const {},
   }) =>
@@ -167,10 +173,7 @@ class ProviderSpec {
     String? apiKey,
     List<String> models = const ['openrouter/auto'],
     int priority = 2,
-    Map<String, String> headers = const {
-      'HTTP-Referer': 'https://airouter.dev',
-      'X-Title': 'airouter_flutter',
-    },
+    Map<String, String> headers = const {'X-Title': 'airouter_flutter'},
   }) =>
       ProviderSpec(
         id: id,
@@ -186,7 +189,7 @@ class ProviderSpec {
   factory ProviderSpec.deepseek({
     String id = 'deepseek',
     String? apiKey,
-    List<String> models = const ['deepseek-chat'],
+    List<String> models = const ['deepseek-v4-flash'],
     int priority = 2,
     Map<String, String> headers = const {},
   }) =>
@@ -204,7 +207,7 @@ class ProviderSpec {
   factory ProviderSpec.anthropic({
     String id = 'anthropic',
     String? apiKey,
-    List<String> models = const ['claude-sonnet-4-20250514'],
+    List<String> models = const ['claude-sonnet-5-6'],
     int priority = 0,
     Map<String, String> headers = const {},
   }) =>
@@ -222,7 +225,7 @@ class ProviderSpec {
   factory ProviderSpec.gemini({
     String id = 'gemini',
     String? apiKey,
-    List<String> models = const ['gemini-2.5-flash'],
+    List<String> models = const ['gemini-3.5-flash-lite'],
     int priority = 1,
     Map<String, String> headers = const {},
   }) =>
@@ -253,8 +256,51 @@ class ProviderSpec {
         headers: headers,
       );
 
-  /// Whether this kind needs an API key to authenticate.
-  bool get requiresApiKey => kind != ProviderKind.ollama;
+  /// An airouter server (`airouter serve`), the Go or the Python one.
+  ///
+  /// The provider keys stay on the server and the app only holds a tenant key
+  /// (`air_...`), which can be limited and replaced at any time. This is the
+  /// safe way to ship an app to other people: a provider key inside an app can
+  /// always be extracted. For answers from your own documents see
+  /// [KnowledgeClient].
+  factory ProviderSpec.airouterServer({
+    required String serverUrl,
+    String id = 'airouter',
+    String? apiKey,
+    List<String> models = const ['auto'],
+    int priority = 0,
+    Map<String, String> headers = const {},
+  }) =>
+      ProviderSpec(
+        id: id,
+        kind: ProviderKind.openaiCompatible,
+        baseUrl: '${withoutTrailingSlash(serverUrl)}/v1',
+        apiKey: apiKey,
+        models: models,
+        priority: priority,
+        headers: headers,
+        extra: const <String, dynamic>{
+          'speechModel': 'auto',
+          'transcriptionModel': 'auto',
+          'defaultVoice': '',
+        },
+      );
+
+  /// Whether this kind always needs an API key.
+  ///
+  /// Ollama and self-hosted OpenAI-compatible servers often have none.
+  bool get requiresApiKey =>
+      kind != ProviderKind.ollama && kind != ProviderKind.openaiCompatible;
+
+  /// Whether the server runs on this device (or on the computer that hosts
+  /// the Android emulator), so that it is reachable without a network.
+  bool get isLocal {
+    final host = Uri.tryParse(baseUrl)?.host ?? '';
+    return host == 'localhost' ||
+        host == '::1' ||
+        host == '10.0.2.2' ||
+        host.startsWith('127.');
+  }
 
   /// Whether this entry serves [model] (case-insensitive; empty [models]
   /// means "any model").
@@ -265,7 +311,7 @@ class ProviderSpec {
   }
 
   /// The model used when a request does not name one.
-  String get defaultModel => models.isEmpty ? 'gpt-4o-mini' : models.first;
+  String get defaultModel => models.isEmpty ? 'gpt-6-luna' : models.first;
 
   @override
   bool operator ==(Object other) => other is ProviderSpec && other.id == id;

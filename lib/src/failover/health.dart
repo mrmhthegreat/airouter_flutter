@@ -9,6 +9,7 @@ import '../config.dart';
 ///   [FailoverPolicy.cooldownTiers] first duration.
 /// * Failure during a half-open trial (after cooldown expiry): escalate to
 ///   the next tier (the last tier repeats).
+/// * A `Retry-After` from the provider is always waited for.
 /// * Any success resets the provider to fully healthy and emits a recovery.
 class ProviderHealthTracker {
   /// Policy in effect.
@@ -31,6 +32,8 @@ class ProviderHealthTracker {
   bool isAvailable(String providerId) {
     final entry = _entries[providerId];
     if (entry == null) return true;
+    final retryAt = entry.retryAt;
+    if (retryAt != null && clock().isBefore(retryAt)) return false;
     if (entry.consecutiveFailures < policy.failureThreshold) return true;
     final coolingUntil = entry.coolingUntil;
     if (coolingUntil == null) return true;
@@ -44,10 +47,15 @@ class ProviderHealthTracker {
   /// Remaining cooldown of [providerId], or `null` when not cooling.
   Duration? cooldownRemainingOf(String providerId) {
     final entry = _entries[providerId];
-    final coolingUntil = entry?.coolingUntil;
-    if (coolingUntil == null) return null;
-    final remaining = coolingUntil.difference(clock());
-    return remaining.isNegative ? null : remaining;
+    if (entry == null) return null;
+    final now = clock();
+    Duration? longest;
+    for (final until in <DateTime?>[entry.coolingUntil, entry.retryAt]) {
+      if (until == null || until.isBefore(now)) continue;
+      final remaining = until.difference(now);
+      if (longest == null || remaining > longest) longest = remaining;
+    }
+    return longest;
   }
 
   /// Remaining cooldowns keyed by provider id (only cooling providers).
@@ -68,16 +76,28 @@ class ProviderHealthTracker {
     return wasDegraded;
   }
 
+  /// Forgets the failures of [providerId], e.g. after its key was replaced.
+  void clear(String providerId) {
+    _entries.remove(providerId);
+  }
+
   /// Records a failure; returns the applied cooldown (null = none).
-  Duration? recordFailure(String providerId) {
+  ///
+  /// [retryAfter] is the wait the provider asked for (`Retry-After` on a
+  /// 429). The provider is not tried again before it is over, however few
+  /// failures it had.
+  Duration? recordFailure(String providerId, {Duration? retryAfter}) {
     final entry = _entries.putIfAbsent(
       providerId,
       _ProviderHealthEntry.new,
     );
     entry.consecutiveFailures++;
+    if (retryAfter != null && retryAfter > Duration.zero) {
+      entry.retryAt = clock().add(retryAfter);
+    }
 
     if (entry.consecutiveFailures < policy.failureThreshold) {
-      return null; // soft failure: still available.
+      return cooldownRemainingOf(providerId); // soft failure
     }
 
     if (policy.cooldownTiers.isEmpty) {
@@ -104,5 +124,6 @@ class _ProviderHealthEntry {
   int consecutiveFailures = 0;
   int cooldownTier = 0;
   DateTime? coolingUntil;
+  DateTime? retryAt;
   bool cooling = false;
 }

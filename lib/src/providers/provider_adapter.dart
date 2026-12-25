@@ -4,6 +4,7 @@ import '../models/provider_spec.dart';
 import '../models/results.dart';
 import '../storage/key_vault.dart';
 import '../utils/errors.dart';
+import '../utils/retry_after.dart';
 import 'transport.dart';
 
 /// Input of a text-completion attempt against one provider.
@@ -109,6 +110,35 @@ abstract class TranscriptionCapable {
   Future<Transcription> transcribe(TranscriptionRequest request);
 }
 
+/// Implemented by adapters that serve several kinds of providers, of which
+/// only some have audio.
+///
+/// An adapter without it is taken to support what its [SpeechCapable] and
+/// [TranscriptionCapable] interfaces say.
+abstract class AudioSupport {
+  /// Whether this provider has a text-to-speech model.
+  bool get supportsSpeech;
+
+  /// Whether this provider has a transcription model.
+  bool get supportsTranscription;
+}
+
+/// Whether [adapter] can synthesize speech.
+bool adapterSpeaks(ProviderAdapter adapter) {
+  final Object candidate = adapter;
+  if (candidate is AudioSupport && !candidate.supportsSpeech) return false;
+  return candidate is SpeechCapable;
+}
+
+/// Whether [adapter] can transcribe audio.
+bool adapterTranscribes(ProviderAdapter adapter) {
+  final Object candidate = adapter;
+  if (candidate is AudioSupport && !candidate.supportsTranscription) {
+    return false;
+  }
+  return candidate is TranscriptionCapable;
+}
+
 /// Reads the API key from `spec.apiKey` or the [KeyVault], or `null`.
 Future<String?> resolveApiKey(ProviderSpec spec, KeyVault? vault) async =>
     spec.apiKey ?? await vault?.readApiKey(providerId: spec.id);
@@ -148,7 +178,7 @@ Never throwTransportError(
     case 429:
       throw RateLimitedException(
         message.isEmpty ? 'rate limited (429)' : message,
-        retryAfter: _retryAfter(response.headers),
+        retryAfter: parseRetryAfter(response.headers['retry-after']),
         providerId: providerId,
       );
     default:
@@ -166,13 +196,6 @@ Never throwTransportError(
         providerId: providerId,
       );
   }
-}
-
-Duration? _retryAfter(Map<String, String> headers) {
-  final value = headers['retry-after'];
-  if (value == null) return null;
-  final seconds = int.tryParse(value.trim());
-  return seconds == null ? null : Duration(seconds: seconds);
 }
 
 String _shortBody(String text) {

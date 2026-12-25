@@ -25,12 +25,12 @@ OS keychain  ──►  airouter:master:t1   = base64(32 random bytes)
 OS keychain  ──►  airouter:key:t1:openai = base64(nonce).base64(ct).base64(mac)
 ```
 
-Why the second layer? Secure-storage backends degrade on some platforms
-(Linux keyring without a secret service, Windows without DPAPI configured,
-jailbroken roots). With envelope encryption, a leak of the storage backend
-yields only authenticated ciphertext; an attacker additionally needs the
-master key — which lives in the same store but in a separate slot, and never
-appears in memory next to the ciphertext during batch dumps.
+The second layer helps when single entries leak. The master key lives in the
+same storage, so it does not protect against someone who can read all of it, for
+example on a rooted device.
+
+A stored key that cannot be decrypted (after a backup was restored on another
+phone, say) counts as missing, so the user can enter it again.
 
 GCM is **authenticated** encryption: tampering with a stored value fails the
 MAC check instead of silently returning a corrupted key.
@@ -42,7 +42,7 @@ Two tenants in one app never see each other's keys:
 
 ```dart
 final tenantA = await createAirouter(
-  config: const AirouterConfig(providers: [...], tenantId: 'team-a'),
+  config: AirouterConfig(providers: [...], tenantId: 'team-a'),
 );
 ```
 
@@ -61,6 +61,9 @@ never logged; logs carry provider ids, statuses and error messages only.
 
 ## Choosing not to store keys
 
+- **Do not ship your own provider key inside an app.** It can be extracted from
+  every copy, wherever it is stored. Let users enter their own key, or keep the
+  keys on a server: see [server.md](server.md).
 - Inline keys (`ProviderSpec.openai(apiKey: ...)`) skip the vault — fine for
   prototypes, CI and examples; avoid in shipped apps.
 - Bring your own secret manager by implementing `KeyVault` (three methods +

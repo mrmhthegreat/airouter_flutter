@@ -9,7 +9,7 @@
 
 ```yaml
 dependencies:
-  airouter_flutter: ^0.1.0
+  airouter_flutter: ^0.2.0
 ```
 
 ```bash
@@ -20,12 +20,13 @@ flutter pub add airouter_flutter
 
 ```dart
 import 'package:airouter_flutter/airouter_flutter.dart';
+import 'package:flutter/widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final airouter = await createAirouter(
-    config: const AirouterConfig(
+    config: AirouterConfig(
       providers: [
         ProviderSpec.openai(apiKey: 'sk-...'),   // primary
         ProviderSpec.groq(),                     // backup (free tier)
@@ -113,9 +114,10 @@ not JSON raises `JsonParsingException` with the raw text attached.
 ## Audio
 
 ```dart
-// Text to speech (OpenAI-compatible providers).
+// Text to speech (OpenAI, Gemini, Groq). The format can differ from what you
+// asked for: Gemini and Groq only make WAV.
 final speech = await airouter.speak(text: 'Hello there', voice: 'nova');
-await File('greeting.mp3').writeAsBytes(speech.audio);
+await File('greeting.${speech.format.name}').writeAsBytes(speech.audio);
 
 // Speech to text.
 final bytes = await File('memo.mp3').readAsBytes();
@@ -125,7 +127,9 @@ print(note.text);
 
 ## What's next
 
-- [failover.md](failover.md) — the hero feature, tuned and observed.
+- [failover.md](failover.md) — how failover works, tuned and observed.
 - [providers.md](providers.md) — every built-in provider + custom endpoints.
 - [usage-and-offline.md](usage-and-offline.md) — analytics and offline queue.
+- [server.md](server.md) — shipping an app without provider keys, and answers
+  from your own documents.
 - [security.md](security.md) — how keys are protected.

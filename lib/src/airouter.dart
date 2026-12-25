@@ -132,10 +132,14 @@ class Airouter {
           executor: _executeQueued,
           bus: _bus,
           logger: logger,
+          tenantId: config.tenantId,
           clock: _clock,
         );
 
   StreamSubscription<bool>? _connectivitySub;
+
+  /// Providers whose key was found before (saves reading the vault again).
+  final Set<String> _withKey = <String>{};
 
   /// Creates a client. Storage is in-memory unless injected.
   Airouter({
@@ -210,20 +214,13 @@ class Airouter {
     final effectiveOptions = _effective(options);
     final stopwatch = Stopwatch()..start();
 
-    if (!await _connectivity.isOnline) {
-      throw const OfflineException(
-        'device is offline; enable AirouterConfig.enableOfflineQueue and use '
-        'enqueue() to park the prompt instead',
-      );
-    }
-
-    final candidates = _textCandidates(
+    final candidates = await _candidates(
       model: model,
       failover: effectiveOptions.failoverEnabled,
+      whenOffline: 'device is offline; enable '
+          'AirouterConfig.enableOfflineQueue and use enqueue() to park the '
+          'prompt instead',
     );
-    if (candidates.isEmpty) {
-      throw _engine.noProviderException(_adapters, model: model);
-    }
 
     var attempts = 0;
     ProviderAdapter? lastAdapter;
@@ -241,6 +238,9 @@ class Airouter {
               options: effectiveOptions,
             ),
           );
+          if (_isEmptyAnswer(result.text, result.finishReason)) {
+            throw _emptyAnswer(adapter);
+          }
           return (adapter, result);
         },
       );
@@ -290,19 +290,11 @@ class Airouter {
     final effectiveOptions = _effective(options);
     final stopwatch = Stopwatch()..start();
 
-    if (!await _connectivity.isOnline) {
-      throw const OfflineException(
-        'device is offline; streaming requires connectivity',
-      );
-    }
-
-    var candidates = _textCandidates(
+    var candidates = await _candidates(
       model: model,
       failover: effectiveOptions.failoverEnabled,
+      whenOffline: 'device is offline; streaming requires connectivity',
     );
-    if (candidates.isEmpty) {
-      throw _engine.noProviderException(_adapters, model: model);
-    }
 
     final attemptBudget = config.failoverPolicy.maxAttempts < candidates.length
         ? config.failoverPolicy.maxAttempts
@@ -330,6 +322,9 @@ class Airouter {
             emittedDelta = true;
             yield AiDeltaEvent(piece.text);
           } else if (piece is ProviderDonePiece) {
+            if (!emittedDelta && _isEmptyAnswer('', piece.finishReason)) {
+              throw _emptyAnswer(adapter);
+            }
             _engine.recordSuccess(adapter.id);
             final usage = piece.usage ?? const TokenUsage.empty();
             await _recordUsage(
@@ -368,8 +363,11 @@ class Airouter {
         );
         return;
       } on AirouterException catch (error) {
-        _engine.recordFailure(adapter.id, error);
-        failures.add(error);
+        final fatal = _engine.isRequestFatal(error);
+        if (!fatal) {
+          _engine.recordFailure(adapter.id, error);
+          failures.add(error);
+        }
         await _recordUsage(
           providerId: adapter.id,
           model: resolvedModel,
@@ -380,11 +378,8 @@ class Airouter {
           errorCode: error.runtimeType.toString(),
         );
 
-        final lastAttempt = i + 1 >= candidates.length;
-        if (emittedDelta || lastAttempt) {
-          if (emittedDelta) rethrow;
-          break;
-        }
+        if (fatal || emittedDelta) rethrow;
+        if (i + 1 >= candidates.length) break;
         _bus.add(
           FailoverEvent(
             fromProviderId: adapter.id,
@@ -433,6 +428,10 @@ class Airouter {
   // ---------------------------------------------------------------------------
 
   /// Synthesizes speech from [text] via the first speech-capable provider.
+  ///
+  /// A [voice] of OpenAI (the default) becomes the default voice of the
+  /// provider that answers. Gemini and Groq always return WAV, whatever
+  /// [format] says: read [SpeechResult.format] before you name a file.
   Future<SpeechResult> speak({
     required String text,
     String voice = 'alloy',
@@ -440,15 +439,15 @@ class Airouter {
     String? model,
     String? instructions,
   }) async {
-    final candidates = _engine.orderCandidates(
-      _adapters,
-      filter: (adapter) => adapter is SpeechCapable,
-    );
-    if (candidates.isEmpty) {
+    if (!_adapters.any(adapterSpeaks)) {
       throw const UnsupportedCapabilityException(
         'no configured provider supports text-to-speech',
       );
     }
+    final candidates = await _candidates(
+      filter: adapterSpeaks,
+      whenOffline: 'device is offline; speech requires connectivity',
+    );
     return _engine.run(
       candidates: candidates,
       attempt: (adapter) async => (adapter as SpeechCapable).speak(
@@ -471,15 +470,15 @@ class Airouter {
     String? language,
     String? prompt,
   }) async {
-    final candidates = _engine.orderCandidates(
-      _adapters,
-      filter: (adapter) => adapter is TranscriptionCapable,
-    );
-    if (candidates.isEmpty) {
+    if (!_adapters.any(adapterTranscribes)) {
       throw const UnsupportedCapabilityException(
         'no configured provider supports transcription',
       );
     }
+    final candidates = await _candidates(
+      filter: adapterTranscribes,
+      whenOffline: 'device is offline; transcription requires connectivity',
+    );
     return _engine.run(
       candidates: candidates,
       attempt: (adapter) async => (adapter as TranscriptionCapable).transcribe(
@@ -515,8 +514,8 @@ class Airouter {
             consecutiveFailures:
                 _engine.health.consecutiveFailuresOf(adapter.id),
             cooldownRemaining: _engine.health.cooldownRemainingOf(adapter.id),
-            supportsSpeech: adapter is SpeechCapable,
-            supportsTranscription: adapter is TranscriptionCapable,
+            supportsSpeech: adapterSpeaks(adapter),
+            supportsTranscription: adapterTranscribes(adapter),
           ),
       ];
 
@@ -560,19 +559,26 @@ class Airouter {
   // ---------------------------------------------------------------------------
 
   /// Stores an API key for a provider securely.
+  ///
+  /// Spaces and line breaks around a pasted key are removed, and a provider
+  /// that was paused because of its old key is tried again.
   Future<void> saveApiKey({
     required String providerId,
     required String apiKey,
-  }) =>
-      _keyVault.saveApiKey(providerId: providerId, apiKey: apiKey);
+  }) async {
+    await _keyVault.saveApiKey(providerId: providerId, apiKey: apiKey.trim());
+    _health.clear(providerId);
+  }
 
   /// Reads a provider's stored API key, or `null`.
   Future<String?> readApiKey({required String providerId}) =>
       _keyVault.readApiKey(providerId: providerId);
 
   /// Deletes a provider's stored API key.
-  Future<void> deleteApiKey({required String providerId}) =>
-      _keyVault.deleteApiKey(providerId: providerId);
+  Future<void> deleteApiKey({required String providerId}) {
+    _withKey.remove(providerId);
+    return _keyVault.deleteApiKey(providerId: providerId);
+  }
 
   /// Reads all stored API keys, keyed by provider id.
   Future<Map<String, String>> storedApiKeys() => _keyVault.readAllApiKeys();
@@ -583,7 +589,9 @@ class Airouter {
 
   /// Parks a prompt for later execution (requires an enabled queue).
   ///
-  /// Returns the job id; jobs run automatically when connectivity returns.
+  /// Returns the job id. Jobs run when connectivity returns and when the app
+  /// starts; call [flushQueue] to run them now. The answer arrives on [events]
+  /// as [QueueJobEvent.result].
   Future<int> enqueue({
     required String prompt,
     String? model,
@@ -606,7 +614,7 @@ class Airouter {
 
   /// Jobs waiting in the queue, oldest first.
   Future<List<QueuedRequest>> pendingRequests() async =>
-      _offlineQueue?.store.pending() ?? const <QueuedRequest>[];
+      await _offlineQueue?.pending() ?? const <QueuedRequest>[];
 
   /// Executes pending queue jobs now (also happens automatically when
   /// connectivity returns).
@@ -669,16 +677,89 @@ class Airouter {
     return base.copyWith(timeout: config.requestTimeout);
   }
 
-  List<ProviderAdapter> _textCandidates({
-    required String? model,
-    required bool failover,
-  }) {
+  /// The providers to try for one request, best first.
+  ///
+  /// Throws when there is none: offline, no API key, all paused, or nobody
+  /// serves [model].
+  Future<List<ProviderAdapter>> _candidates({
+    required String whenOffline,
+    bool Function(ProviderAdapter adapter)? filter,
+    String? model,
+    bool failover = true,
+  }) async {
+    final suitable = <ProviderAdapter>[
+      for (final adapter in _adapters)
+        if ((filter == null || filter(adapter)) &&
+            (model == null || adapter.supportsModel(model)))
+          adapter,
+    ];
+
+    // A server on this device still answers without a network.
+    if (!await _connectivity.isOnline) {
+      suitable.removeWhere((adapter) => !adapter.spec.isLocal);
+      if (suitable.isEmpty) throw OfflineException(whenOffline);
+    }
+
+    final withoutKey = <String>[];
+    for (final adapter in suitable) {
+      if (await _lacksKey(adapter.spec)) withoutKey.add(adapter.id);
+    }
+    if (suitable.isNotEmpty && withoutKey.length == suitable.length) {
+      throw NoProviderAvailableException(
+        'no API key is stored for ${withoutKey.join(', ')}; '
+        'call saveApiKey() first',
+      );
+    }
+
     final ordered = _engine.orderCandidates(
-      _adapters,
-      filter: (adapter) => model == null || adapter.supportsModel(model),
+      suitable,
+      filter: (adapter) => !withoutKey.contains(adapter.id),
     );
+    if (ordered.isEmpty) {
+      throw _engine.noProviderException(suitable, model: model);
+    }
     return failover ? ordered : ordered.take(1).toList();
   }
+
+  /// Whether [spec] is a cloud provider without a key: a request would send
+  /// the prompt only to be refused.
+  Future<bool> _lacksKey(ProviderSpec spec) async {
+    if (!spec.requiresApiKey || _withKey.contains(spec.id)) return false;
+    if (!_cloudHosts.contains(Uri.tryParse(spec.baseUrl)?.host)) return false;
+    final headers = spec.headers.keys.map((name) => name.toLowerCase());
+    if (headers.any(_authHeaders.contains)) return false;
+    final key = await resolveApiKey(spec, _keyVault);
+    if (key == null || key.isEmpty) return true;
+    _withKey.add(spec.id);
+    return false;
+  }
+
+  static const Set<String> _cloudHosts = <String>{
+    'api.anthropic.com',
+    'api.deepseek.com',
+    'api.groq.com',
+    'api.mistral.ai',
+    'api.openai.com',
+    'generativelanguage.googleapis.com',
+    'openrouter.ai',
+  };
+
+  static const Set<String> _authHeaders = <String>{
+    'authorization',
+    'x-api-key',
+    'x-goog-api-key',
+  };
+
+  /// Whether a finished answer has no text for no good reason. Some free
+  /// models do that under load; another provider can do better.
+  static bool _isEmptyAnswer(String text, String? finishReason) =>
+      text.trim().isEmpty && (finishReason == null || finishReason == 'stop');
+
+  static ProviderServerException _emptyAnswer(ProviderAdapter adapter) =>
+      ProviderServerException(
+        'the model returned an empty answer',
+        providerId: adapter.id,
+      );
 
   Future<Generation> _executeQueued(QueuedRequest job) => chat(
         messages: <AiMessage>[AiMessage.user(job.prompt)],

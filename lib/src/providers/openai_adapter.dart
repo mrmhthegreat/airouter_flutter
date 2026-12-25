@@ -15,9 +15,14 @@ import 'transport.dart';
 /// Serves `ProviderKind.openai`, `openaiCompatible`, `groq`, `mistral`,
 /// `openrouter` and `deepseek` — they only differ by [ProviderSpec.baseUrl],
 /// default models and headers. Also implements text-to-speech and
-/// transcription (OpenAI-compatible audio endpoints).
+/// transcription (OpenAI-compatible audio endpoints) for the providers that
+/// have them, see [supportsSpeech] and [supportsTranscription].
 class OpenAiAdapter
-    implements ProviderAdapter, SpeechCapable, TranscriptionCapable {
+    implements
+        ProviderAdapter,
+        SpeechCapable,
+        TranscriptionCapable,
+        AudioSupport {
   /// The provider entry this adapter serves.
   @override
   final ProviderSpec spec;
@@ -45,6 +50,41 @@ class OpenAiAdapter
   bool supportsModel(String model) => spec.supportsModel(model);
 
   bool get _isOfficialOpenAi => spec.kind == ProviderKind.openai;
+
+  @override
+  bool get supportsSpeech => _speechModel != null;
+
+  @override
+  bool get supportsTranscription => _transcriptionModel != null;
+
+  String? get _speechModel {
+    final configured = spec.extra['speechModel'];
+    if (configured is String) return configured;
+    return switch (spec.kind) {
+      ProviderKind.openai || ProviderKind.openaiCompatible => 'tts-1',
+      ProviderKind.groq => 'canopylabs/orpheus-v1-english',
+      _ => null,
+    };
+  }
+
+  String? get _transcriptionModel {
+    final configured = spec.extra['transcriptionModel'];
+    if (configured is String) return configured;
+    return switch (spec.kind) {
+      ProviderKind.openai => 'gpt-transcribe',
+      ProviderKind.openaiCompatible => 'whisper-1',
+      ProviderKind.groq => 'whisper-large-v3-turbo',
+      _ => null,
+    };
+  }
+
+  // Other providers do not know the voice names of OpenAI.
+  String _voiceFor(String voice) {
+    if (!kOpenAiVoices.contains(voice)) return voice;
+    final preferred = spec.extra['defaultVoice'];
+    if (preferred is String) return preferred;
+    return spec.kind == ProviderKind.groq ? 'tara' : voice;
+  }
 
   @override
   Future<ProviderTextResult> complete(TextCompletionRequest request) async {
@@ -98,9 +138,13 @@ class OpenAiAdapter
     TokenUsage? usage;
     String? finishReason;
     var sawEvent = false;
+    var sawDone = false;
     try {
       await for (final event in sseEvents(stream.bytes)) {
-        if (event.data == '[DONE]') break;
+        if (event.data == '[DONE]') {
+          sawDone = true;
+          break;
+        }
         sawEvent = true;
         final chunk = _tryDecode(event.data);
         if (chunk == null) continue;
@@ -130,43 +174,57 @@ class OpenAiAdapter
     if (!sawEvent) {
       throw ProviderServerException('empty response stream', providerId: id);
     }
+    if (!sawDone && finishReason == null) {
+      throw ProviderServerException(
+        'incomplete stream (the connection ended early)',
+        providerId: id,
+      );
+    }
     yield ProviderDonePiece(usage: usage, finishReason: finishReason);
   }
 
   @override
   Future<SpeechResult> speak(SpeechRequest request) async {
     final apiKey = await resolveApiKey(spec, keyVault);
-    final model = request.model ?? 'tts-1';
+    final model = request.model ?? _speechModel ?? 'tts-1';
+    final voice = _voiceFor(request.voice);
+    final isGroq = spec.kind == ProviderKind.groq;
+    final format = isGroq ? SpeechFormat.wav : request.format;
     final response = await transport.post(
       Uri.parse('${spec.baseUrl}/audio/speech'),
       headers: _headers(apiKey),
       jsonBody: <String, dynamic>{
         'model': model,
         'input': request.text,
-        'voice': request.voice,
-        'response_format': request.format.wireName,
-        if (request.instructions != null) 'instructions': request.instructions,
+        'voice': voice,
+        'response_format': format.wireName,
+        if (request.instructions != null && !isGroq)
+          'instructions': request.instructions,
       },
       receiveTimeout: const Duration(minutes: 2),
     );
     if (!response.isOk) throwTransportError(response, providerId: id);
     return SpeechResult(
       audio: Uint8List.fromList(response.body),
-      contentType: response.headers['content-type'] ?? 'audio/mpeg',
+      contentType: response.headers['content-type'] ??
+          (isGroq ? 'audio/wav' : 'audio/mpeg'),
       model: model,
-      voice: request.voice,
-      format: request.format,
+      voice: voice,
+      format: format,
     );
   }
 
   @override
   Future<Transcription> transcribe(TranscriptionRequest request) async {
     final apiKey = await resolveApiKey(spec, keyVault);
-    final model = request.model ?? 'whisper-1';
+    final model = request.model ?? _transcriptionModel ?? 'whisper-1';
     final body = buildMultipartBody(
       <String, String>{
         'model': model,
-        if (request.language != null) 'language': request.language!,
+        // gpt-transcribe takes a list of languages instead of one.
+        if (request.language != null)
+          (model.startsWith('gpt-transcribe') ? 'languages[]' : 'language'):
+              request.language!,
         if (request.prompt != null) 'prompt': request.prompt!,
       },
       <MimePart>[
@@ -217,6 +275,7 @@ class OpenAiAdapter
     required bool stream,
   }) {
     final options = request.options;
+    final sampling = _acceptsSampling(request);
     return <String, dynamic>{
       'model': request.model,
       'messages': <Map<String, dynamic>>[
@@ -226,11 +285,12 @@ class OpenAiAdapter
             'content': message.content
           },
       ],
-      if (options.temperature != null) 'temperature': options.temperature,
+      if (sampling && options.temperature != null)
+        'temperature': options.temperature,
       if (options.maxTokens != null)
         (_isOfficialOpenAi ? 'max_completion_tokens' : 'max_tokens'):
             options.maxTokens,
-      if (options.topP != null) 'top_p': options.topP,
+      if (sampling && options.topP != null) 'top_p': options.topP,
       if (options.stopSequences != null && options.stopSequences!.isNotEmpty)
         'stop': options.stopSequences,
       if (_isOfficialOpenAi && options.seed != null) 'seed': options.seed,
@@ -241,6 +301,18 @@ class OpenAiAdapter
         'stream_options': <String, dynamic>{'include_usage': true},
       if (options.providerExtras != null) ...options.providerExtras!,
     };
+  }
+
+  // OpenAI's reasoning models answer 400 to `temperature` and `top_p`, unless
+  // reasoning is switched off.
+  bool _acceptsSampling(TextCompletionRequest request) {
+    if (!_isOfficialOpenAi) return true;
+    if (request.options.providerExtras?['reasoning_effort'] == 'none') {
+      return true;
+    }
+    final model = request.model.toLowerCase();
+    return !const <String>['o1', 'o3', 'o4', 'gpt-5', 'gpt-6']
+        .any(model.startsWith);
   }
 
   void _throwIfEmbeddedError(Map<String, dynamic> json) {

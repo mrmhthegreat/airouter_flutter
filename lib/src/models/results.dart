@@ -75,6 +75,26 @@ class Generation {
       '$providerAttempts, ${text.length} chars)';
 }
 
+/// Voice names of OpenAI.
+///
+/// Other providers have voices of their own, so a request with one of these
+/// names uses the default voice there.
+const Set<String> kOpenAiVoices = <String>{
+  'alloy',
+  'ash',
+  'ballad',
+  'cedar',
+  'coral',
+  'echo',
+  'fable',
+  'marin',
+  'nova',
+  'onyx',
+  'sage',
+  'shimmer',
+  'verse',
+};
+
 /// Audio output format for text-to-speech.
 enum SpeechFormat {
   /// MP3 audio (default, smallest).
@@ -104,13 +124,17 @@ class SpeechRequest {
   /// The text to synthesize.
   final String text;
 
-  /// Voice id, e.g. `alloy`, `echo`, `nova` (OpenAI voice set).
+  /// Voice id, e.g. `alloy` (OpenAI), `Kore` (Gemini) or `tara` (Groq).
+  ///
+  /// See [kOpenAiVoices] for what happens to OpenAI names elsewhere.
   final String voice;
 
   /// Output audio format. Defaults to [SpeechFormat.mp3].
+  ///
+  /// Gemini and Groq only make WAV; read [SpeechResult.format].
   final SpeechFormat format;
 
-  /// Speech model, e.g. `tts-1` or `gpt-4o-mini-tts`.
+  /// Speech model; `null` uses the default of the provider.
   final String? model;
 
   /// Optional free-form voice steering instructions.
@@ -164,7 +188,7 @@ class TranscriptionRequest {
   /// File name hint sent to the provider, e.g. `recording.mp3`.
   final String filename;
 
-  /// Transcription model, e.g. `whisper-1`.
+  /// Transcription model; `null` uses the default of the provider.
   final String? model;
 
   /// ISO-639-1 language hint, e.g. `en`.

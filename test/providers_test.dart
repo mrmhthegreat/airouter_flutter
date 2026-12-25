@@ -305,7 +305,7 @@ void main() {
       final bodyText = utf8.decode(recorded.byteBody!);
       expect(bodyText, contains('name="model"'));
       expect(bodyText, contains('filename="a.mp3"'));
-      expect(bodyText, contains('name="language"'));
+      expect(bodyText, contains('name="languages[]"'));
     });
   });
 

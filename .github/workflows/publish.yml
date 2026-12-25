@@ -1,14 +1,16 @@
 name: Publish
 
-# Manual dry-run + pana score check before an actual `flutter pub publish`.
-# Remove the `--dry-run` flag and add a pub.dev token secret
-# (PUB_DEV_TOKEN, via `dart pub token add`) when you are ready to release.
+# A pushed tag such as v0.2.0 is tested and then published to pub.dev with
+# GitHub's own identity (OIDC); no token is stored here.
 on:
-  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
 
 jobs:
-  pana:
-    name: Pana score
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,27 +18,18 @@ jobs:
         with:
           channel: stable
           cache: true
-      - run: dart pub global activate pana
-      - name: Check pub.dev score (target: 140+ / 160)
+      - name: Tag matches pubspec.yaml and CHANGELOG.md
         run: |
-          PANA=$(dart pub global run pana . --no-warning)
-          echo "$PANA"
-          SCORE=$(echo "$PANA" | grep -oE 'points: [0-9]+' | tail -1 | grep -oE '[0-9]+')
-          echo "Pana score: ${SCORE}"
-          if [ "$SCORE" -lt 140 ]; then
-            echo "::error::pana score below 140/160 — polish before publishing"
-            exit 1
-          fi
+          V="${GITHUB_REF_NAME#v}"
+          grep -qx "version: $V" pubspec.yaml || { echo "::error::pubspec.yaml does not have version $V"; exit 1; }
+          grep -qF "## [$V]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $V"; exit 1; }
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: flutter test
 
   publish:
-    name: Publish dry-run
-    runs-on: ubuntu-latest
-    needs: pana
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: dart pub publish --dry-run
+    needs: check
+    permissions:
+      id-token: write
+      contents: read
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
